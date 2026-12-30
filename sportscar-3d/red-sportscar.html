@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>빨간 스포츠카 3D</title>
+<style>
+  html,body{margin:0;height:100%;background:#15171a;overflow:hidden;font-family:system-ui,"Malgun Gothic",sans-serif}
+  canvas{display:block;touch-action:none}
+  #bar{position:fixed;left:0;right:0;bottom:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  button{font:inherit;font-size:14px;color:#eee;background:#2a2d32;border:1px solid #4a4e55;border-radius:6px;padding:10px 14px;cursor:pointer}
+  button:hover{background:#3a3e45}
+  button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  #msg{position:fixed;inset:0;display:grid;place-items:center;color:#ccc;pointer-events:none}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="msg">불러오는 중… (인터넷 연결이 필요해요)</div>
+<div id="bar">
+  <button id="spin">회전 멈추기</button>
+  <button id="lamp">전조등 끄기</button>
+  <button id="glb">3D 모델 저장 (GLB)</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFExporter} from 'three/addons/exporters/GLTFExporter.js';
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x15171a);
+scene.fog = new THREE.Fog(0x15171a, 11, 24);
+const camera = new THREE.PerspectiveCamera(32, 1, .1, 60);
+
+// ---------- 반사용 스튜디오 조명 ----------
+{
+  const s = new THREE.Scene();
+  s.background = new THREE.Color(0x17191c);
+  const soft = (w,h,x,y,z,i)=>{
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h), new THREE.MeshBasicMaterial({color:new THREE.Color(i,i,i),side:2}));
+    m.position.set(x,y,z); m.lookAt(0,0,0); s.add(m);
+  };
+  soft(9,2.2, 0,7,0, 9); soft(12,1.2, 0,3.5,8, 7); soft(12,1.2, 0,3.5,-8, 7);
+  soft(4,3, 9,4,2, 4); soft(4,2, -9,4,-1, 4);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(40,40), new THREE.MeshBasicMaterial({color:0x0c0c0d,side:2}));
+  floor.rotation.x = -Math.PI/2; floor.position.y = -1.5; s.add(floor);
+  scene.environment = new THREE.PMREMGenerator(renderer).fromScene(s,.02).texture;
+}
+const key = new THREE.DirectionalLight(0xffffff,1.6);
+key.position.set(2.5,7,3.5); key.castShadow = true;
+key.shadow.mapSize.set(2048,2048); key.shadow.radius = 6; key.shadow.bias = -.0004; key.shadow.normalBias = .02;
+Object.assign(key.shadow.camera,{left:-4,right:4,top:4,bottom:-4});
+scene.add(key);
+for(const z of [6,-6]){const f=new THREE.DirectionalLight(0xffffff,.9);f.position.set(1,1.2,z);scene.add(f);}
+const ground = new THREE.Mesh(new THREE.CircleGeometry(24,64), new THREE.MeshStandardMaterial({color:0x2b2e33,roughness:.95,metalness:0,envMapIntensity:.5}));
+ground.rotation.x = -Math.PI/2; ground.receiveShadow = true; scene.add(ground);
+
+// ---------- 재질 ----------
+const M = {
+  red: new THREE.MeshPhysicalMaterial({name:'paint',color:0xc4060c,metalness:.25,roughness:.32,clearcoat:1,clearcoatRoughness:.04,side:2}),
+  glass:new THREE.MeshPhysicalMaterial({name:'glass',color:0x07090b,metalness:.1,roughness:.04,clearcoat:1,side:2}),
+  clear:new THREE.MeshPhysicalMaterial({name:'clearglass',color:0x10161a,metalness:0,roughness:.03,transparent:true,opacity:.52,depthWrite:false,side:2,envMapIntensity:.8}),
+  leather:new THREE.MeshStandardMaterial({name:'leather',color:0xc08a55,roughness:.6,emissive:0xc08a55,emissiveIntensity:.10}),
+  trim:new THREE.MeshStandardMaterial({name:'trim',color:0x2c2d31,roughness:.7,emissive:0x2c2d31,emissiveIntensity:.10}),
+  screen:new THREE.MeshStandardMaterial({name:'screen',color:0x0a1420,emissive:0x5fb4ff,emissiveIntensity:.9}),
+  badgeY:new THREE.MeshStandardMaterial({name:'badgeYellow',color:0xffd000,roughness:.4}),
+  black:new THREE.MeshStandardMaterial({name:'black',color:0x0b0b0c,roughness:.55,side:2}),
+  carbon:new THREE.MeshStandardMaterial({name:'carbon',color:0x17181a,roughness:.35,metalness:.4,side:2}),
+  tyre:new THREE.MeshStandardMaterial({name:'tyre',color:0x101011,roughness:.85}),
+  rim:new THREE.MeshStandardMaterial({name:'rim',color:0x9a9da2,roughness:.25,metalness:1}),
+  disc:new THREE.MeshStandardMaterial({name:'disc',color:0x6a6c70,roughness:.4,metalness:1}),
+  cal:new THREE.MeshStandardMaterial({name:'caliper',color:0xe8b400,roughness:.4}),
+  led:new THREE.MeshStandardMaterial({name:'headlight',color:0xffffff,emissive:0xf2f6ff,emissiveIntensity:3,side:2}),
+  tail:new THREE.MeshStandardMaterial({name:'taillight',color:0x7a0000,emissive:0xff0400,emissiveIntensity:1.3,side:2}),
+};
+const car = new THREE.Group(); car.name = 'RedSportsCar'; scene.add(car);
+const add = (geo,mat,x=0,y=0,z=0,parent=car)=>{
+  const m = new THREE.Mesh(geo,mat); m.position.set(x,y,z); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+};
+
+// ---------- 차체 곡면: 앞이 +x, 위가 +y ----------
+function curve(keys){                       // 단조 3차 보간
+  const n=keys.length, d=[], m=[];
+  for(let i=0;i<n-1;i++) d.push((keys[i+1][1]-keys[i][1])/(keys[i+1][0]-keys[i][0]));
+  for(let i=0;i<n;i++) m.push(i===0?d[0]:i===n-1?d[n-2]:d[i-1]*d[i]<=0?0:2*d[i-1]*d[i]/(d[i-1]+d[i]));
+  return x=>{
+    x=Math.min(Math.max(x,keys[0][0]),keys[n-1][0]);
+    let i=0; while(i<n-2&&x>keys[i+1][0]) i++;
+    const h=keys[i+1][0]-keys[i][0], t=(x-keys[i][0])/h, t2=t*t, t3=t2*t;
+    return (2*t3-3*t2+1)*keys[i][1]+(t3-2*t2+t)*h*m[i]+(3*t2-2*t3)*keys[i+1][1]+(t3-t2)*h*m[i+1];
+  };
+}
+const X0=-2.2, X1=2.32, FW=1.36, RW=-1.32, WR=.35, AR=.405;
+const W  = curve([[-2.2,.84],[-2.05,.92],[-1.32,.99],[-.5,.94],[.3,.91],[1.36,.96],[1.85,.92],[2.12,.80],[2.26,.62],[2.32,.46]]);
+const SH = curve([[-2.2,.66],[-1.32,.70],[-.4,.64],[.4,.60],[1.36,.62],[1.9,.47],[2.2,.38],[2.32,.34]]);
+const TP = curve([[-2.2,.87],[-1.95,.90],[-1.32,.93],[-.5,.85],[.4,.78],[1.0,.81],[1.36,.82],[1.75,.71],[2.05,.57],[2.22,.47],[2.32,.40]]);
+const SILL=curve([[-2.2,.36],[-1.75,.22],[-1.2,.17],[1.6,.17],[2.32,.21]]);
+const arch=(x,c)=>Math.abs(x-c)<AR?WR+Math.sqrt(AR*AR-(x-c)**2):0;
+const sst=(a,b,v)=>{v=Math.min(1,Math.max(0,(v-a)/(b-a)));return v*v*(3-2*v);};
+const gs=(x,c,w)=>Math.exp(-(((x-c)/w)**2));
+const SIDE=.35;
+// s: 0 = 위쪽 중앙, ±1 = 옆면 아래쪽 끝
+function body(x,s){
+  const a=1-Math.abs(s), sg=s<0?-1:1, w=W(x), top=TP(x);
+  const yb=Math.max(SILL(x),arch(x,FW),arch(x,RW));
+  const sh=Math.max(SH(x),yb+.015);
+  let y,z;
+  if(a<SIDE){
+    const k=a/SIDE; y=yb+(sh-yb)*k;
+    z=w*(.955+.045*Math.sin(k*Math.PI/2));
+    z-=.075*gs(x,-.25,.62)*Math.sin(k*Math.PI)*(1-.35*k);
+  }else{
+    const th=(a-SIDE)/(1-SIDE)*Math.PI/2, e=.62;
+    z=w*Math.pow(Math.max(0,Math.cos(th)),e); y=sh+(top-sh)*Math.pow(Math.sin(th),e);
+    y-=(.06*gs(x,1.4,.42)+.03*gs(x,-1.4,.5))*(1-sst(.42,.78,z/w));
+  }
+  return new THREE.Vector3(x,y,z*sg);
+}
+function grid(fn,nu,nv,mat){                // fn(u,v) -> 점
+  const p=[],idx=[];
+  for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){const v=fn(i/nu,j/nv);p.push(v.x,v.y,v.z);}
+  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const a=i*(nv+1)+j,b=a+nv+1;idx.push(a,a+1,b,b,a+1,b+1);}
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(p,3)); g.setIndex(idx); g.computeVertexNormals();
+  return mat?add(g,mat):g;
+}
+const lerp=THREE.MathUtils.lerp;
+const shell=grid((u,v)=>body(lerp(X0,X1,u),1-2*v),360,120);
+// 앞뒤 막기
+for(const [x,mat] of [[X0,M.black],[X1,M.black]]){
+  grid((u,v)=>{const p=body(x,1-2*v),c=new THREE.Vector3(x,SILL(x),0);return c.lerp(p,u);},6,60,mat);
+}
+// 곡면 위에 붙는 조각 (전조등, 흡기구, 문 이음선 등)
+function onSurface(surf,x,s,off){
+  const e=.004,p=surf(x,s),dx=surf(x+e,s).sub(surf(x-e,s)),ds=surf(x,s+e).sub(surf(x,s-e));
+  const n=dx.cross(ds).normalize();
+  const c=new THREE.Vector3(0,.45,0);
+  const outward=p.clone().sub(c); outward.x=0;
+  if(n.dot(outward)<0) n.negate();
+  return p.addScaledVector(n,off);
+}
+function patch(mat,fn,off=.006,nu=24,nv=12,surf=body){
+  for(const sg of [1,-1]) grid((u,v)=>{const [x,s]=fn(u,v);return onSurface(surf,x,s*sg,off);},nu,nv,mat);
+}
+// 전조등
+patch(M.glass,(u,v)=>[lerp(1.62,2.10,u)-.10*v, lerp(.60,.60-.17*Math.sin(Math.PI*(.12+.76*u)),v)],.006,30,12);
+patch(M.led,(u,v)=>[lerp(1.68,2.07,u), .592-.018*v],.011,24,3);
+patch(M.led,(u,v)=>[lerp(1.80,1.88,u)-.03*v, lerp(.565,.50,v)],.011,8,8);
+// 앞 범퍼 흡기구
+patch(M.black,(u,v)=>[lerp(1.93,2.27,u), lerp(.95,.76+.05*(1-u),v)],.006,20,10);
+// 보닛 배출구
+patch(M.black,(u,v)=>[lerp(1.12,1.44,u)-.12*v, lerp(.13,.30,v)],.005,16,10);
+// 문 이음선
+const seam=(x0,x1,s0,s1,w=.007)=>patch(M.black,(u,v)=>[lerp(x0,x1,v)+(u-.5)*w,lerp(s0,s1,v)],.002,2,40);
+seam(.78,.74,.93,.47); seam(-.42,-.50,.93,.47);
+patch(M.black,(u,v)=>[lerp(-.42,.78,u),.93+.006*v],.002,40,2);
+// 문손잡이
+patch(M.carbon,(u,v)=>[lerp(-.32,-.12,u),lerp(.66,.675,v)],.007,10,3);
+// 문 뒤 옆면 흡기구
+patch(M.black,(u,v)=>[lerp(-.86,-.52,u)+.10*v,lerp(.90,.665,v)],.006,20,16);
+
+// ---------- 캐빈 ----------
+const CX0=-1.72, CX1=1.08;
+const CT=curve([[-1.72,.88],[-1.2,1.0],[-.65,1.115],[-.15,1.165],[.22,1.14],[.6,1.0],[1.08,.76]]);
+const CWd=curve([[-1.72,.50],[-1.1,.68],[-.4,.79],[.3,.78],[.75,.71],[1.08,.60]]);
+function cabin(x,s){
+  const a=1-Math.abs(s), sg=s<0?-1:1, th=a*Math.PI/2, base=TP(x)-.10, H=CT(x)-base, e=.72;
+  const k=Math.pow(Math.max(0,Math.sin(th)),e), z=CWd(x)*Math.pow(Math.max(0,Math.cos(th)),e)*(1-.10*k);
+  return new THREE.Vector3(x,base+H*k,z*sg);
+}
+const CS=-.72;                                // 이 뒤는 엔진 덮개(불투명), 앞은 투명 유리
+grid((u,v)=>cabin(lerp(CX0,CS,u),1-2*v),70,90,M.glass);
+grid((u,v)=>cabin(lerp(CS,CX1,u),1-2*v),110,90,M.clear).castShadow=false;
+{ // 차체 윗면에서 캐빈 안쪽을 잘라내 실내가 보이게 함
+  const P=shell.attributes.position, I=shell.index.array, keep=[];
+  const inside=i=>{
+    const x=P.getX(i),y=P.getY(i),z=Math.abs(P.getZ(i)); if(x<CS||x>.98||y<TP(x)-.12) return false;
+    const base=TP(x)-.10,k=Math.max(0,(y-base)/(CT(x)-base)); if(k>=1) return false;
+    return z<CWd(x)*Math.pow(1-Math.pow(k,2/.72),.36)*(1-.10*k)-.004;
+  };
+  for(let i=0;i<I.length;i+=3) if(!(inside(I[i])&&inside(I[i+1])&&inside(I[i+2]))) keep.push(I[i],I[i+1],I[i+2]);
+  shell.setIndex(keep); add(shell,M.red);
+}
+const cab=(mat,x0,x1,s0,s1,off=.008)=>patch(mat,(u,v)=>[lerp(x0,x1,u),lerp(s0,s1,v)],off,60,16,cabin);
+cab(M.red,-.72,.20,0,.50);                    // 지붕
+{ // 유리와 차체가 만나는 선을 따라 고무 몰딩
+  const meet=x=>{
+    let a=.3,b=1;
+    for(let i=0;i<22;i++){ const m=(a+b)/2,c=cabin(x,m); let p=0,q=.64;
+      for(let j=0;j<18;j++){const n=(p+q)/2; body(x,n).z<c.z?p=n:q=n;}
+      c.y>body(x,p).y?a=m:b=m; }
+    return a;
+  };
+  const N=60, tab=[...Array(N+1)].map((_,i)=>meet(lerp(CS,1.0,i/N)));
+  patch(M.black,(u,v)=>[lerp(CS,1.0,u),Math.min(.999,tab[Math.round(u*N)]+lerp(-.05,.03,v))],.007,N,4,cabin);
+}
+cab(M.black,-.72,.20,0,.50,-.012);            // 천장 안쪽
+cab(M.red,-1.70,1.07,.44,.52);                // A필러 ~ 뒤쪽 라인
+patch(M.red,(u,v)=>[lerp(-1.70,-.62,u)-.16*v*u,lerp(.50,1,v)],.008,40,20,cabin); // 뒤 기둥
+for(let i=0;i<5;i++){                         // 엔진 덮개 루버
+  const x=-.86-i*.15; cab(M.carbon,x-.045,x+.045,0,.40,.018);
+}
+
+// ---------- 하부, 휠하우스 ----------
+add(new THREE.BoxGeometry(4.1,.05,1.25),M.black,0,.19,0);
+add(new THREE.BoxGeometry(1.35,.28,1.04),M.black,-1.45,.40,0); add(new THREE.BoxGeometry(.70,.28,1.04),M.black,1.26,.40,0);
+for(const x of [FW,RW])for(const sg of [1,-1]){
+  const g=new THREE.CylinderGeometry(AR+.004,AR+.004,.40,48,1,true,-Math.PI/2-.35,Math.PI+.7);
+  g.rotateX(-Math.PI/2);
+  const m=add(g,M.black,x,WR,sg*.72); m.castShadow=false;
+}
+// 스플리터, 사이드 스커트, 디퓨저
+{
+  const sh=new THREE.Shape(); sh.moveTo(1.75,-.90);
+  sh.lineTo(2.08,-.86); sh.quadraticCurveTo(2.40,-.62,2.42,0); sh.quadraticCurveTo(2.40,.62,2.08,.86); sh.lineTo(1.75,.90); sh.closePath();
+  const g=new THREE.ExtrudeGeometry(sh,{depth:.022,bevelEnabled:false,curveSegments:32}); g.rotateX(Math.PI/2);
+  add(g,M.carbon,0,.185,0);
+}
+for(const sg of [1,-1]) add(new THREE.BoxGeometry(1.80,.035,.10),M.carbon,.02,.165,sg*.885);
+const dif=add(new THREE.BoxGeometry(.50,.03,1.35),M.carbon,-2.03,.27,0); dif.rotation.z=-.32;
+for(let i=-3;i<=3;i++) add(new THREE.BoxGeometry(.32,.09,.014),M.carbon,-2.06,.255,i*.18);
+
+// ---------- 뒷면 ----------
+const rx=X0-.012;
+for(const sg of [1,-1]){
+  add(new THREE.BoxGeometry(.03,.022,.44),M.tail,rx,.735,sg*.50);
+  add(new THREE.BoxGeometry(.03,.022,.30),M.tail,rx,.675,sg*.57);
+  for(const o of [.33,.47]){
+    const t=add(new THREE.CylinderGeometry(.055,.055,.12,32,1,true),M.rim,rx-.02,.47,sg*o); t.rotation.z=Math.PI/2; t.material=M.rim;
+    const c=add(new THREE.CircleGeometry(.05,32),M.black,rx-.01,.47,sg*o); c.rotation.y=-Math.PI/2;
+  }
+}
+add(new THREE.BoxGeometry(.03,.035,1.42),M.red,rx,.60,0);
+// 뒷날개
+{
+  const f=new THREE.Shape(); f.moveTo(.15,0); f.quadraticCurveTo(.06,.045,-.17,.05); f.lineTo(-.17,.036); f.quadraticCurveTo(.02,.012,.15,0);
+  const g=new THREE.ExtrudeGeometry(f,{depth:1.66,bevelEnabled:false,curveSegments:16}); g.translate(0,0,-.83);
+  add(g,M.carbon,-2.02,1.08,0);
+  for(const sg of [1,-1]){
+    add(new THREE.BoxGeometry(.30,.12,.016),M.red,-2.04,1.10,sg*.835);
+    const p=add(new THREE.BoxGeometry(.11,.24,.022),M.carbon,-1.98,.98,sg*.46); p.rotation.z=.22;
+  }
+}
+// 사이드미러
+for(const sg of [1,-1]){
+  const g=new THREE.SphereGeometry(1,32,20); g.scale(.085,.055,.105);
+  add(g,M.red,.62,.925,sg*.89);
+  const q=add(new THREE.CircleGeometry(1,32),M.glass,.552,.925,sg*.89); q.scale.set(.075,.042,1); q.rotation.y=-Math.PI/2;
+  const arm=add(new THREE.BoxGeometry(.05,.022,.22),M.carbon,.63,.875,sg*.78); arm.rotation.x=-sg*.32;
+}
+
+// ---------- 실내 ----------
+{
+  const B=(w,h,d,m,x,y,z,rz=0)=>{const q=add(new THREE.BoxGeometry(w,h,d),m,x,y,z);q.rotation.z=rz;return q;};
+  B(1.80,.10,1.60,M.black,.02,.25,0);                       // 바닥
+  B(.04,.55,1.60,M.black,-.80,.46,0); B(.04,.52,1.60,M.black,.93,.46,0);
+  B(.04,.32,.96,M.black,-.74,.84,0);                       // 시트 뒤 격벽
+  for(const sg of [1,-1]) B(1.70,.38,.03,M.trim,.06,.49,sg*.79); // 문 안쪽
+  const pad=(w,h,d,x,y,z,rz,m=M.leather)=>{                 // 모서리가 둥근 쿠션
+    const r=Math.min(w,h)*.42, s=new THREE.Shape(), a=w/2-r, b=h/2-r;
+    s.absarc(a,b,r,0,Math.PI/2); s.absarc(-a,b,r,Math.PI/2,Math.PI); s.absarc(-a,-b,r,Math.PI,Math.PI*1.5); s.absarc(a,-b,r,Math.PI*1.5,Math.PI*2);
+    const g=new THREE.ExtrudeGeometry(s,{depth:d-.03,bevelEnabled:true,bevelSize:.012,bevelThickness:.015,bevelSegments:3,curveSegments:8}); g.translate(0,0,-(d-.03)/2);
+    const q=add(g,m,x,y,z); q.rotation.z=rz; return q;
+  };
+  for(const z of [.36,-.36]){
+    pad(.50,.13,.38,-.10,.40,z,.10);
+    for(const o of [.20,-.20]){ pad(.46,.17,.07,-.10,.43,z+o,.10,M.trim); pad(.12,.44,.07,-.41,.66,z+o,.36,M.trim); }
+    pad(.11,.52,.36,-.44,.67,z,.36);
+    pad(.09,.15,.22,-.565,.965,z,.30);
+  }
+  pad(.40,.17,1.42,.72,.67,0,-.12,M.trim);                  // 대시보드
+  pad(.20,.09,.40,.56,.775,-.36,-.1,M.trim);                // 계기판 덮개
+  const scr=(w,h,x,y,z)=>{const q=add(new THREE.PlaneGeometry(w,h),M.screen,x,y,z);q.rotation.y=-Math.PI/2;q.castShadow=false;};
+  scr(.26,.06,.450,.765,-.36); scr(.20,.10,.505,.68,0);
+  B(.95,.16,.17,M.trim,.10,.40,0);                          // 센터 콘솔
+  const knob=add(new THREE.SphereGeometry(.026,20,14),M.rim,.22,.53,0); knob.castShadow=false;
+  const st=new THREE.Group(); st.position.set(.30,.76,-.36); st.rotation.z=-.38; car.add(st); // 운전대 (왼쪽 핸들)
+  const ring=add(new THREE.TorusGeometry(.155,.016,14,48),M.leather,0,0,0,st); ring.rotation.y=Math.PI/2;
+  const boss=add(new THREE.CylinderGeometry(.045,.045,.03,28),M.badgeY,0,0,0,st); boss.rotation.z=Math.PI/2;
+  add(new THREE.BoxGeometry(.014,.026,.29),M.rim,0,0,0,st); add(new THREE.BoxGeometry(.014,.15,.026),M.rim,0,-.075,0,st);
+  const col=add(new THREE.CylinderGeometry(.022,.022,.24,16),M.black,.12,0,0,st); col.rotation.z=Math.PI/2;
+}
+
+// ---------- 번호판과 로고 ----------
+{
+  const tex=(w,h,draw)=>{const c=document.createElement('canvas');c.width=w;c.height=h;draw(c.getContext('2d'));
+    const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8;return t;};
+  const plateT=tex(1040,240,g=>{
+    g.fillStyle='#f4f4f0';g.fillRect(0,0,1040,240);g.strokeStyle='#111';g.lineWidth=10;g.strokeRect(14,14,1012,212);
+    g.fillStyle='#111';g.font='bold 200px Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';
+    [-1,0,1].forEach(i=>g.fillText('7',520+i*190,130));
+  });
+  // 직접 디자인한 엠블럼: 남색 육각판, 노란 7, 빨간 속도선
+  const hex=(g,k)=>{g.beginPath();[[100,6+k],[194-k*.87,62+k*.5],[194-k*.87,198-k*.5],[100,254-k],[6+k*.87,198-k*.5],[6+k*.87,62+k*.5]].forEach((p,i)=>g[i?'lineTo':'moveTo'](...p));g.closePath();};
+  const logoT=tex(800,1040,g=>{
+    g.scale(4,4); hex(g,0);g.fillStyle='#ffd21f';g.fill(); hex(g,12);g.fillStyle='#14203a';g.fill();
+    g.save();hex(g,12);g.clip();g.fillStyle='#e3121b';for(const y of [118,146,174]){g.beginPath();g.moveTo(0,y);g.lineTo(96-(y-118)*.35,y);g.lineTo(90-(y-118)*.35,y+14);g.lineTo(0,y+14);g.fill();}g.restore();
+    g.fillStyle='#ffd21f';g.beginPath();[[54,62],[160,62],[160,86],[112,206],[78,206],[122,92],[54,92]].forEach((p,i)=>g[i?'lineTo':'moveTo'](...p));g.closePath();g.fill();
+  });
+  const plateM=new THREE.MeshStandardMaterial({name:'plate',map:plateT,roughness:.45});
+  const logoM=new THREE.MeshStandardMaterial({name:'badge',map:logoT,roughness:.35,transparent:true,alphaTest:.5,side:2});
+  const plate=(x,y,ry)=>{
+    const o=Math.sign(x); add(new THREE.BoxGeometry(.016,.108,.438),M.carbon,x-o*.010,y,0);
+    const p=add(new THREE.PlaneGeometry(.42,.097),plateM,x,y,0); p.rotation.y=ry; p.castShadow=false;
+  };
+  plate(2.362,.283,Math.PI/2); plate(-2.250,.475,-Math.PI/2);
+  // 앞 로고: 보닛 끝 곡면에 붙임
+  const lw=.13, lh=.169, xc=2.16, lg=grid((u,v)=>{
+    const x=xc+lh*(.5-u)*-.92, z=lw*(.5-v);
+    let s=0,b=.3; for(let i=0;i<24;i++){const m=(s+b)/2; Math.abs(body(x,m).z)<Math.abs(z)?s=m:b=m;}
+    return onSurface(body,x,z<0?-s:s,.004);
+  },16,12);
+  const uv=[]; for(let i=0;i<=16;i++)for(let j=0;j<=12;j++) uv.push(j/12,1-i/16);
+  lg.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2)); add(lg,logoM).castShadow=false;
+  // 뒤 로고
+  const r=add(new THREE.PlaneGeometry(.115,.1495),logoM,-2.224,.725,0); r.rotation.y=-Math.PI/2; r.castShadow=false;
+}
+
+// ---------- 바퀴 ----------
+function wheel(x,sg,width){
+  const g=new THREE.Group(); g.position.set(x,WR,sg*(W(x)-width/2-.012)); g.rotation.y=sg>0?0:Math.PI; car.add(g);
+  const h=width/2, pts=[[.255,-h],[.325,-h],[.345,-h+.025],[.35,-h+.05],[.35,h-.05],[.345,h-.025],[.325,h],[.262,h]].map(p=>new THREE.Vector2(...p));
+  const lat=(p,m)=>{const q=new THREE.LatheGeometry(p,64); q.rotateX(Math.PI/2); return add(q,m,0,0,0,g);};
+  lat(pts,M.tyre);
+  const barrel=lat([[.262,h],[.268,h+.004],[.250,h-.004],[.236,h-.03],[.232,-h]].map(p=>new THREE.Vector2(...p)),M.rim);
+  barrel.material=M.rim.clone(); barrel.material.side=2;
+  const back=add(new THREE.CircleGeometry(.235,48),M.black,0,0,-h+.06,g); back.castShadow=false;
+  const d=add(new THREE.CylinderGeometry(.19,.19,.02,48),M.disc,0,0,h-.115,g); d.rotation.x=Math.PI/2;
+  const c=new THREE.Shape(); c.absarc(0,0,.215,-.5,.5,false); c.absarc(0,0,.125,.5,-.5,true); c.closePath();
+  const cg=new THREE.ExtrudeGeometry(c,{depth:.055,bevelEnabled:false,curveSegments:16});
+  const cm=add(cg,M.cal,0,0,h-.13,g); cm.rotation.z=(x>0)===(sg>0)?Math.PI:0;
+  for(let i=0;i<5;i++)for(const o of [-.17,.17]){      // Y자 스포크 5쌍
+    const a=i/5*Math.PI*2+Math.PI/2;
+    const from=new THREE.Vector3(Math.cos(a+o*.55)*.035,Math.sin(a+o*.55)*.035,h-.05), to=new THREE.Vector3(Math.cos(a+o)*.248,Math.sin(a+o)*.248,h-.014);
+    const s=add(new THREE.BoxGeometry(from.distanceTo(to),.024,.026),M.rim,0,0,0,g);
+    s.position.copy(from).add(to).multiplyScalar(.5);
+    s.quaternion.setFromUnitVectors(new THREE.Vector3(1,0,0),to.clone().sub(from).normalize());
+  }
+  const hub=add(new THREE.CylinderGeometry(.036,.044,.03,32),M.carbon,0,0,h-.036,g); hub.rotation.x=Math.PI/2;
+}
+for(const sg of [1,-1]){ wheel(FW,sg,.25); wheel(RW,sg,.31); }
+
+// ---------- 전조등 빛 ----------
+const beams=[1,-1].map(sg=>{
+  const l=new THREE.SpotLight(0xeaf1ff,14,9,.42,.8,1.6); l.position.set(2.35,.55,sg*.62); l.target.position.set(6,0,sg*.9);
+  scene.add(l,l.target); return l;
+});
+
+// ---------- 화면 조작 ----------
+const ctl=new OrbitControls(camera,renderer.domElement);
+ctl.target.set(0,.52,0); ctl.enableDamping=true; ctl.minDistance=3.5; ctl.maxDistance=13; ctl.maxPolarAngle=1.52; ctl.enablePan=false;
+ctl.autoRotate=true; ctl.autoRotateSpeed=1.2;
+const view=new URLSearchParams(location.search);          // ?az=각도&el=각도 로 고정 시점
+const az=(+(view.get('az')??38))*Math.PI/180, el=(+(view.get('el')??14))*Math.PI/180;
+function resize(){
+  camera.aspect=innerWidth/innerHeight; camera.fov=camera.aspect<1?48:32; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight);
+}
+addEventListener('resize',resize); resize();
+if(view.has('ty')) ctl.target.set(+view.get('tx'),+view.get('ty'),0);
+if(view.has('d')) ctl.minDistance=1;
+const dist=view.has('d')?+view.get('d'):camera.aspect<1?9.5:7.2;
+camera.position.set(Math.cos(az)*Math.cos(el),Math.sin(el),Math.sin(az)*Math.cos(el)).multiplyScalar(dist).add(ctl.target);
+if(view.has('az')){ctl.autoRotate=false;document.getElementById('bar').style.display='none';}
+const $=id=>document.getElementById(id);
+$('spin').onclick=()=>{ctl.autoRotate=!ctl.autoRotate;$('spin').textContent=ctl.autoRotate?'회전 멈추기':'회전하기';};
+let lamp=true;
+$('lamp').onclick=()=>{lamp=!lamp;M.led.emissiveIntensity=lamp?3:0;beams.forEach(b=>b.visible=lamp);$('lamp').textContent=lamp?'전조등 끄기':'전조등 켜기';};
+const toGLB=()=>new GLTFExporter().parseAsync(car,{binary:true});
+$('glb').onclick=async()=>{
+  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([await toGLB()],{type:'model/gltf-binary'}));
+  a.href=url;a.download='red-sportscar.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+$('msg').remove();
+if(view.has('testglb')) toGLB().then(b=>{document.title='GLB '+b.byteLength;},e=>{document.title='GLB ERROR '+e;});
+renderer.setAnimationLoop(()=>{ctl.update();renderer.render(scene,camera);});
+</script>
+</body>
+</html>
