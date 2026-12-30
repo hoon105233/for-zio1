@@ -300,12 +300,13 @@ for(const sg of [1,-1]){
     g.fillStyle='#111';g.font='bold 200px Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';
     [-1,0,1].forEach(i=>g.fillText('7',520+i*190,130));
   });
-  // 직접 디자인한 엠블럼: 남색 육각판, 노란 7, 빨간 속도선
-  const hex=(g,k)=>{g.beginPath();[[100,6+k],[194-k*.87,62+k*.5],[194-k*.87,198-k*.5],[100,254-k],[6+k*.87,198-k*.5],[6+k*.87,62+k*.5]].forEach((p,i)=>g[i?'lineTo':'moveTo'](...p));g.closePath();};
-  const logoT=tex(800,1040,g=>{
-    g.scale(4,4); hex(g,0);g.fillStyle='#ffd21f';g.fill(); hex(g,12);g.fillStyle='#14203a';g.fill();
-    g.save();hex(g,12);g.clip();g.fillStyle='#e3121b';for(const y of [118,146,174]){g.beginPath();g.moveTo(0,y);g.lineTo(96-(y-118)*.35,y);g.lineTo(90-(y-118)*.35,y+14);g.lineTo(0,y+14);g.fill();}g.restore();
-    g.fillStyle='#ffd21f';g.beginPath();[[54,62],[160,62],[160,86],[112,206],[78,206],[122,92],[54,92]].forEach((p,i)=>g[i?'lineTo':'moveTo'](...p));g.closePath();g.fill();
+  // 직접 디자인한 엠블럼: 은빛 테두리의 검은 원 안에 봉우리(APEX)와 붉은 길
+  const logoT=tex(1024,1024,g=>{
+    const disc=(r,f)=>{g.fillStyle=f;g.beginPath();g.arc(512,512,r,0,7);g.fill();}, poly=(f,...p)=>{g.fillStyle=f;g.beginPath();p.forEach((q,i)=>g[i?'lineTo':'moveTo'](...q));g.closePath();g.fill();};
+    const lin=(...c)=>{const q=g.createLinearGradient(200,60,824,964);c.forEach((v,i)=>q.addColorStop(i/(c.length-1),v));return q;};
+    disc(506,lin('#ffffff','#8d939b','#f2f4f6','#6d737b','#dfe3e7')); disc(446,lin('#5b6067','#e8ebee','#5b6067')); disc(426,'#0b0d12');
+    poly('#f3f4f6',[512,170],[512,372],[330,742],[204,742]); poly('#a9aeb6',[512,170],[820,742],[694,742],[512,372]);
+    poly('#e0141d',[512,470],[628,742],[396,742]); poly('#0b0d12',[512,590],[532,742],[492,742]);
   });
   const plateM=new THREE.MeshStandardMaterial({name:'plate',map:plateT,roughness:.45});
   const logoM=new THREE.MeshStandardMaterial({name:'badge',map:logoT,roughness:.35,transparent:true,alphaTest:.5,side:2});
@@ -315,7 +316,7 @@ for(const sg of [1,-1]){
   };
   plate(2.362,.283,Math.PI/2); plate(-2.250,.475,-Math.PI/2);
   // 앞 로고: 보닛 끝 곡면에 붙임
-  const lw=.13, lh=.169, xc=2.16, lg=grid((u,v)=>{
+  const lw=.15, lh=.15, xc=2.16, lg=grid((u,v)=>{
     const x=xc+lh*(.5-u)*-.92, z=lw*(.5-v);
     let s=0,b=.3; for(let i=0;i<24;i++){const m=(s+b)/2; Math.abs(body(x,m).z)<Math.abs(z)?s=m:b=m;}
     return onSurface(body,x,z<0?-s:s,.004);
@@ -323,7 +324,7 @@ for(const sg of [1,-1]){
   const uv=[]; for(let i=0;i<=16;i++)for(let j=0;j<=12;j++) uv.push(j/12,1-i/16);
   lg.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2)); add(lg,logoM).castShadow=false;
   // 뒤 로고
-  const r=add(new THREE.PlaneGeometry(.115,.1495),logoM,-2.224,.725,0); r.rotation.y=-Math.PI/2; r.castShadow=false;
+  const r=add(new THREE.PlaneGeometry(.135,.135),logoM,-2.224,.725,0); r.rotation.y=-Math.PI/2; r.castShadow=false;
 }
 
 // ---------- 바퀴 ----------
