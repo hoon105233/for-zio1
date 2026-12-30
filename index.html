@@ -54,6 +54,16 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .panel p{margin:8px 0;font-size:18px;font-variant-numeric:tabular-nums}
 .panel button{background:var(--paper);color:var(--ink);font-weight:700;padding:11px 20px;margin:16px 8px 0 0}
 .panel button.main{background:var(--sun)}
+#login p{max-width:380px;line-height:1.55}
+#login .wide{display:block;width:100%;margin:16px 0 0;font-size:17px}
+#login details{margin-top:20px;border-top:2px solid rgba(255,248,230,.25);padding-top:14px}
+#login summary{cursor:pointer}
+#login label{display:block;margin-top:12px;font-size:14px}
+#login input{display:block;width:100%;margin-top:4px;padding:10px 12px;font:inherit;border:2px solid var(--paper);background:#0d1628;color:var(--paper);user-select:text;-webkit-user-select:text}
+#login input:focus{outline:3px solid var(--sun)}
+#loginErr{color:#ffb4a8;min-height:1.5em;margin:12px 0 0}
+#who{position:absolute;right:4vw;top:4vh;text-align:right;text-shadow:0 2px 0 rgba(20,32,58,.75)}
+#who button{background:var(--ink);padding:6px 14px;margin-left:10px;font-size:14px}
 #touch{position:fixed;inset:auto 0 0 0;height:0}
 #touch button{position:absolute;bottom:24px;width:74px;height:74px;border-radius:50%;background:rgba(20,32,58,.6);border:3px solid var(--paper);font-weight:700;font-size:15px;touch-action:none}
 #touch button.on{background:var(--sun);color:var(--ink)}
@@ -85,8 +95,13 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
     <h1>레드 스프린트<br>777</h1>
     <div id="keys"><b>↑ ↓</b><span>가속, 브레이크·후진</span><b>← →</b><span>핸들</span><b>Shift</b><span>드리프트 (방향키와 함께)</span><b>Ctrl</b><span>부스터</span><b>R</b><span>트랙 가운데로 복귀</span><b>Esc</b><span>일시정지</span><b>M</b><span>소리 켜기·끄기</span></div>
   </div>
+  <div id="who" class="hide"><span id="whoName"></span><button id="logout">로그아웃</button></div>
   <div id="pick"><button id="go">출발!</button></div>
 </div>
+<div id="login" class="panel hide"><div><h2>로그인</h2><p>구글 계정으로 로그인하면 바로 달릴 수 있어요. 기록은 이 브라우저에만 저장돼요.</p>
+  <button class="main wide" id="gLogin">Google로 로그인</button>
+  <details><summary>테스터 로그인</summary><form id="tForm"><label>이메일<input id="tMail" type="email" name="email" autocomplete="username" required></label><label>비밀번호<input id="tPass" type="password" name="password" autocomplete="current-password" required></label><button class="wide" id="tLogin">테스터로 로그인</button></form></details>
+  <p id="loginErr" role="alert"></p></div></div>
 <div id="pause" class="panel hide"><div><h2>일시정지</h2><button class="main" data-a="resume">계속하기</button><button data-a="retry">다시 시작</button><button data-a="menu">코스 선택</button></div></div>
 <div id="result" class="panel hide"><div><h2 id="rTitle"></h2><div id="rBody"></div><button class="main" data-a="retry">다시 달리기</button><button data-a="menu">코스 선택</button></div></div>
 <div id="load" class="panel"><div><h2>불러오는 중</h2><p>처음 열 때는 인터넷 연결이 필요해요.</p></div></div>
@@ -707,7 +722,7 @@ function loop(t){const dt=Math.min(.05,(t-last)/1000||0);last=t;if(mode!=='pause
 
 // ===== 8. 입력 =====
 const KEY={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',ShiftLeft:'drift',ShiftRight:'drift',ControlLeft:'boost',ControlRight:'boost'};
-addEventListener('keydown',e=>{const k=KEY[e.code];
+addEventListener('keydown',e=>{if(mode==='login')return;const k=KEY[e.code];
   if(mode==='menu'){if(e.code==='ArrowLeft'||e.code==='ArrowRight'){choose((ci+(e.code==='ArrowRight'?1:2))%3);e.preventDefault();}else if(e.code==='Enter'){start();e.preventDefault();}return;}
   if(k){e.preventDefault();if(k==='boost'){if(!e.repeat&&mode==='race')I.boost=true;}else I[k]=true;return;}
   if(e.code==='Escape')pause(mode!=='pause');
@@ -724,6 +739,25 @@ COURSES.forEach((c,i)=>{const b=document.createElement('button');b.className='co
 function resize(){renderer.setSize(innerWidth,innerHeight,false);camera.aspect=innerWidth/innerHeight;lc.canvas.width=innerWidth;lc.canvas.height=innerHeight;}
 addEventListener('resize',resize);resize();
 choose(0);show('load',false);
+
+// ===== 9. 로그인 (Firebase) =====
+// 아래 값은 웹 앱을 구분하는 공개 값이라 코드에 있어도 괜찮음. 비밀번호는 여기에 적지 말 것.
+const FB={apiKey:'AIzaSyBQ2_QtePSAaqcLhn9q7PY0zpzF6-E5JCs',authDomain:'red-sprint-777.firebaseapp.com',projectId:'red-sprint-777',appId:'1:277200548743:web:856ac9ac014c718d275922'};
+const NEED_LOGIN=location.protocol!=='file:'; // 내려받은 파일로 열면 로그인 없이 실행
+function lock(){menu();mode='login';show('menu',false);show('login',true);}
+async function setupLogin(){
+  lock(); const err=t=>$('loginErr').textContent=t, busy=v=>['gLogin','tLogin'].forEach(i=>$(i).disabled=v);
+  const say2=e=>({'auth/popup-closed-by-user':'로그인 창이 닫혔어요. 다시 눌러 주세요.','auth/cancelled-popup-request':'','auth/popup-blocked':'팝업이 막혔어요. 이 사이트의 팝업을 허용해 주세요.','auth/invalid-credential':'이메일이나 비밀번호가 맞지 않아요.','auth/user-disabled':'사용이 중지된 계정이에요.','auth/too-many-requests':'시도가 너무 많아요. 잠시 뒤에 다시 해 주세요.','auth/network-request-failed':'인터넷 연결을 확인해 주세요.','auth/unauthorized-domain':'이 주소에서는 로그인할 수 없게 설정돼 있어요.','auth/operation-not-allowed':'이 로그인 방법은 아직 꺼져 있어요.'}[e.code]??'로그인하지 못했어요. ('+(e.code||'알 수 없는 오류')+')');
+  busy(true); let A,auth;
+  try{const V='https://www.gstatic.com/firebasejs/12.8.0/';const [{initializeApp},m]=await Promise.all([import(V+'firebase-app.js'),import(V+'firebase-auth.js')]);A=m;auth=A.getAuth(initializeApp(FB));auth.languageCode='ko';}
+  catch(e){err('로그인 기능을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.');return;}
+  busy(false); const run=async f=>{err('');busy(true);try{await f();}catch(e){err(say2(e));}busy(false);};
+  $('gLogin').onclick=()=>run(()=>{const p=new A.GoogleAuthProvider();p.setCustomParameters({prompt:'select_account'});return A.signInWithPopup(auth,p);});
+  $('tForm').onsubmit=e=>{e.preventDefault();run(()=>A.signInWithEmailAndPassword(auth,$('tMail').value.trim(),$('tPass').value));};
+  $('logout').onclick=()=>A.signOut(auth);
+  A.onAuthStateChanged(auth,u=>{if(!u)return lock();$('tPass').value='';show('login',false);show('who',true);$('whoName').textContent=(u.displayName||'테스터')+' 님';if(mode==='login')menu();});
+}
+if(NEED_LOGIN) setupLogin();
 requestAnimationFrame(loop);
 </script>
 </body>
